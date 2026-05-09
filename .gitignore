@@ -9,6 +9,7 @@
 dist
 build
 _skbuild
+_build_*/
 eggs
 parts
 bin
@@ -59,3 +60,6 @@ skbuild/cmake_test_compile/*
 
 # Generated manifests
 MANIFEST
+AGENTS.md
+Run_CodeX_AI.bat
+agent.md

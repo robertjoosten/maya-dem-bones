@@ -26,36 +26,116 @@
 #include <maya/MItDependencyGraph.h>
 #include <Eigen/Dense>
 
+#include <Python.h>
+#include <pybind11/eval.h>
 
+namespace py = pybind11;
 using namespace std;
 using namespace Eigen;
 
+namespace MayaDemBoneUtils {
 
-#define LOG(str) {                                              \
-	cout << str;                                                \
-}
+	inline std::string DebugTraceFileLine(const char* file, int line) {
+		return std::string(file) + ":" + std::to_string(line);
+	}
 
-#define CHECK_MSTATUS_AND_THROW(status) {                       \
-	if (status.error())                                         \
-		throw std::exception(status.errorString().asChar());    \
+	#define TRACE_FILE_LINE() DebugTraceFileLine(__FILE__, __LINE__)
+
+	#define LOG(str) {                                              \
+		cout << "[" << TRACE_FILE_LINE() << "] ";					\
+		cout << str << endl;                                        \
+	}
+
+	inline void CheckMStateAndThrow(MStatus& status)
+	{
+		if (status.statusCode() == MStatus::kSuccess)
+			return;
+
+		if (status.error())
+		{
+			if (status.errorString().length() >= 1) // avoid nothing happen
+			{
+
+				cout << "[INFO] " << status.errorString().asUTF8() << endl;
+				py::exec("raise RuntimeError ('" + string(status.errorString().asUTF8()) + "')");
+			}
+			else
+			{
+				MGlobal::displayInfo(status.errorString());
+			}
+		}
+	}
+
+	#define CHECK_MSTATUS_AND_THROW(aStatus) {															\
+		if (aStatus.statusCode() != MStatus::kSuccess) LOG("[DEBUG] Status not success!\n" << endl);	\
+		CheckMStateAndThrow(aStatus);																	\
+	}
+
 }
 
 
 namespace Conversion {
+
+	using namespace MayaDemBoneUtils;
+
+	inline void RaiseException(const char* aMessage)
+	{
+		MGlobal::displayError(aMessage);
+		py::exec("raise RuntimeError ('" + string(aMessage)+"')");
+	}
+	
+
+	inline void RaiseException(string& aMessage)
+	{
+		MGlobal::displayError(aMessage.c_str());
+		py::exec("raise RuntimeError ('" + aMessage + "')");
+	}
+
+	inline void RaiseException(MString& aMessage)
+	{
+		MGlobal::displayError(aMessage.asUTF8());
+		py::exec("raise RuntimeError ('" + string(aMessage.asUTF8()) + "')");
+	}
+
+	template<typename ... Args>
+	static std::string FormatString(const std::string& format, Args ... args)
+	{
+		auto size_buf = std::snprintf(nullptr, 0, format.c_str(), args ...) + 1;
+		std::unique_ptr<char[]> buf(new(std::nothrow) char[size_buf]);
+
+		if (!buf)
+			return std::string("");
+
+		std::snprintf(buf.get(), size_buf, format.c_str(), args ...);
+		return std::string(buf.get(), buf.get() + size_buf - 1);
+	}
+
+	inline MString toMString(const string& name) {
+		return MString(name.c_str());
+    };
+
+	inline string toString(const MString& name) {
+		return string(name.asUTF8());
+    };
+
 	MDagPath toMDagPath(string& name, bool shape) {
 		MStatus status;
 		MDagPath dag;
 		MSelectionList selection;
-
+		
 		status = selection.add(MString(name.c_str()));
 		CHECK_MSTATUS_AND_THROW(status);
+
 		status = selection.getDagPath(0, dag, MObject::kNullObj);
 		CHECK_MSTATUS_AND_THROW(status);
 
 		if (shape) {
 			status = dag.extendToShape();
-			CHECK_MSTATUS_AND_THROW(status);
+
+			if (status.statusCode() != MStatus::kSuccess)
+				status = dag.extendToShapeDirectlyBelow(0);
 		}
+		CHECK_MSTATUS_AND_THROW(status);
 
 		return dag;
 	};
@@ -77,9 +157,8 @@ namespace Conversion {
 		status = matrix.setTranslation(translate, MSpace::kObject);
 		CHECK_MSTATUS_AND_THROW(status);
 
-		const double rotation[3] = { rotate.x, rotate.y, rotate.z };
-		status = matrix.setRotation(rotation, rotateOrder, MSpace::kObject);
-		CHECK_MSTATUS_AND_THROW(status);
+		matrix = matrix.rotateTo(MEulerRotation(rotate));
+
 		return matrix.asMatrix();
 	};
 
@@ -95,5 +174,9 @@ namespace Conversion {
 
 	double toGrayScale(const MColor& c) {
 		return 0.2989*c.r + 0.5870*c.g + 0.1140*c.b;
+	}
+
+	MDoubleArray toMDoubleArray(const std::vector<double>& vec) {
+		return MDoubleArray(vec.data(), static_cast<unsigned int>(vec.size()));
 	}
 }

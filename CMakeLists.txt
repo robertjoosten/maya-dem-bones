@@ -1,59 +1,74 @@
+
 cmake_minimum_required(VERSION 3.15)
 
 project(dem_bones VERSION 1.0 DESCRIPTION "DemBones Python bindings for Maya" LANGUAGES CXX)
 
-include(GNUInstallDirs)
+# C++17
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
+# 模块路径
 set(CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/modules)
 
-set(ENV{EIGEN3_ROOT_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/extern/Eigen)
+# 路径
 set(DEMBONES_ROOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/extern/DemBones)
+set(EIGEN_ROOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/extern/Eigen)
 
-include_directories("${DEMBONES_ROOT_DIR}/include")
+# 自动搜索源文件
+file(GLOB_RECURSE SOURCE_FILES "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h")
+file(GLOB_RECURSE DEMBONES_FILES "${DEMBONES_ROOT_DIR}/include/DemBones/*.h")
 
-set(SOURCE_FILES
-    "src/main.cpp"
-    "src/utils.h"
-)
-
-SET(DEMBONES_FILES
-    "extern/DemBones/include/DemBones/ConvexLS.h"
-    "extern/DemBones/include/DemBones/DemBones.h"
-    "extern/DemBones/include/DemBones/DemBonesExt.h"
-    "extern/DemBones/include/DemBones/Indexing.h"
-    "extern/DemBones/include/DemBones/MatBlocks.h"
-)
-
+# OpenMP
 find_package(OpenMP)
 
-if (OPENMP_FOUND)
-	set (CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${OpenMP_C_FLAGS}")
-	set (CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${OpenMP_CXX_FLAGS}")
-	set (CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} ${OpenMP_EXE_LINKER_FLAGS}")
-endif()
-
-if (${CMAKE_SYSTEM_NAME} MATCHES "Windows")
-    add_compile_options("$<$<AND:$<CXX_COMPILER_ID:MSVC>,$<CONFIG:DEBUG>>:/bigobj>")
-endif()
-
-if (SKBUILD)
-    string(SUBSTRING $CACHE{PYTHON_VERSION_STRING} 0 1 MAYA_PYTHON_VERSION)
-    message(STATUS, "$CACHE{PYTHON_EXECUTABLE}")
-    string(REGEX MATCH Maya[0-9][0-9][0-9][0-9] MAYA_VERSION "$CACHE{PYTHON_EXECUTABLE}")
-    string(SUBSTRING ${MAYA_VERSION} 4 -1 MAYA_VERSION)
-endif()
-
-find_package(Eigen3 REQUIRED)
+# Maya
 find_package(Maya REQUIRED)
 find_package(MayaPython REQUIRED)
 
-add_subdirectory(extern/pybind11)
+# 添加 pybind11（Python 2.7 使用 v2.9.2，Python 3 使用最新版）
+if(MAYA_PYTHON_VERSION EQUAL 2)
+    add_subdirectory(extern/pybind11_py27)
+else()
+    add_subdirectory(extern/pybind11)
+endif()
 
-Python_add_library(_core ${SOURCE_FILES} ${DEMBONES_FILES})
-target_link_libraries(_core PRIVATE Maya::Maya Eigen3::Eigen pybind11::module)
+# 创建 Eigen INTERFACE target
+add_library(Eigen INTERFACE)
+target_include_directories(Eigen INTERFACE ${EIGEN_ROOT_DIR})
+
+# 创建 Python 模块
+pybind11_add_module(_core ${SOURCE_FILES} ${DEMBONES_FILES})
+
+# 链接库
+target_link_libraries(_core PRIVATE Maya::Maya Eigen pybind11::module)
+
+# 包含目录
 target_include_directories(_core
-    PRIVATE Maya::Maya Eigen3::Eigen pybind11::module
-    PUBLIC "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}"
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${DEMBONES_ROOT_DIR}/include
+    PUBLIC
+        ${CMAKE_CURRENT_BINARY_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}
 )
 
-install(TARGETS _core DESTINATION .)
+# OpenMP 支持
+if(OpenMP_CXX_FOUND)
+    target_link_libraries(_core PRIVATE OpenMP::OpenMP_CXX)
+endif()
+
+# Windows 特定编译选项
+if(WIN32 AND MSVC)
+    target_compile_options(_core PRIVATE $<$<CONFIG:DEBUG>:/bigobj>)
+endif()
+
+# 输出路径
+set_target_properties(_core PROPERTIES
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+    ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+)
+# 安装逻辑
+include(GNUInstallDirs)
+install(TARGETS _core LIBRARY DESTINATION ".")
